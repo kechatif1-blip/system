@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
+<script src="https://unpkg.com/html5-qrcode" type="text/javascript"></script>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>لوحة تحكم المخزون والمبيعات</title>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" rel="stylesheet">
 <style>
@@ -143,7 +144,13 @@ tr:hover td { background: #f0f9ff; }
         </div>
 
         <div class="page-section" id="page-sales">
-            <div class="header"><h1>📊 المبيعات والتحليل</h1><button class="btn btn-print" onclick="printFilteredTable()">🖨️ طباعة</button></div>
+         <div class="header">
+    <h1>📊 المبيعات والتحليل</h1>
+    <div style="display: flex; gap: 10px;">
+        <button class="btn btn-print" onclick="printFilteredTable()">🖨️ طباعة</button>
+        <button class="btn btn-print" onclick="openCameraScanner()" style="background: #8b5cf6; color: white; border: none;">📷 مسح الباركود والبحث</button>
+    </div>
+</div>
             <div class="search-bar"><input type="text" id="search-product-input" placeholder="🔍 بحث..." oninput="loadSales()"></div>
             <div class="search-summary-bar" id="search-summary"><span>🔎 النتائج: <strong id="search-count">0</strong></span><span>🤑 الأرباح: <strong id="search-profit">0</strong> د.م</span></div>
             <div class="filters-row">
@@ -541,7 +548,11 @@ async function loadSales(filterType = 'all') {
     if (error) return tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;">لا توجد مبيعات</td></tr>';
     let filtered = data;
     if (searchTerm !== '') {
-        filtered = data.filter(t => (t.inventory && t.inventory.product_name.toLowerCase().includes(searchTerm)) || (t.invoice_name && t.invoice_name.toLowerCase().includes(searchTerm)) || (t.status && t.status.toLowerCase().includes(searchTerm)));
+filtered = data.filter(t => {
+    const matchProduct = t.inventory && t.inventory.product_name && t.inventory.product_name.toLowerCase().includes(searchTerm.toLowerCase());
+    const matchInvoice = t.invoice_name && t.invoice_name.toLowerCase().includes(searchTerm.toLowerCase());
+    return matchProduct || matchInvoice;
+});
         const searchProfit = filtered.reduce((sum, t) => sum + ((t.status === 'livre' || !t.status || t.status === 'suivi') ? Number(t.profit) : 0), 0);
         document.getElementById('search-summary').style.display = 'flex';
         document.getElementById('search-count').textContent = filtered.length;
@@ -870,6 +881,89 @@ function filterPOSProducts() {
             filtered.map(item => `<option value="${item.id}">${item.product_name} (متوفر: ${item.quantity})</option>`).join('');
     }
 }
+let html5QrCode = null;
+// دالة فتح الكاميرا
+function openCameraScanner() {
+    const modal = document.getElementById('camera-scanner-modal');
+    if (modal) modal.style.display = 'flex';
+    
+    if (typeof Html5Qrcode === 'undefined') {
+        alert("⚠️ مكتبة المسح لم يتم تحميلها (تأكد من السطر في الـ head).");
+        closeCameraScanner();
+        return;
+    }
+
+    if (!html5QrCode) {
+        html5QrCode = new Html5Qrcode("qr-reader");
+    }
+
+    const config = { 
+        fps: 10, 
+        qrbox: { width: 280, height: 280 },
+        formatsToSupport: [ 
+            Html5QrcodeSupportedFormats.QR_CODE,
+            Html5QrcodeSupportedFormats.CODE_128,
+            Html5QrcodeSupportedFormats.CODE_39
+        ]
+    };
+
+    html5QrCode.start(
+        { facingMode: "environment" }, 
+        config,
+        onScanSuccess,
+        (err) => {} 
+    ).catch(err => {
+        alert("❌ تعذر فتح الكاميرا. تأكد من استخدام HTTPS.");
+        closeCameraScanner();
+    });
+}
+
+// دالة النجاح عند المسح والبحث في Supabase
+function onScanSuccess(decodedText) {
+    html5QrCode.stop().then(() => {
+        document.getElementById('camera-scanner-modal').style.display = 'none';
+        
+        const barcodeValue = decodedText.toUpperCase();
+        
+        const originalSearchInput = document.getElementById('search-product-input');
+        if (originalSearchInput) {
+            originalSearchInput.value = barcodeValue;
+            
+            if (typeof loadSales === 'function') {
+                loadSales(); 
+            }
+        }
+
+        // صوت بيب
+        try {
+            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const osc = audioCtx.createOscillator();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(880, audioCtx.currentTime);
+            osc.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.15);
+        } catch(e) {}
+    });
+}
+
+// دالة إغلاق الكاميرا
+function closeCameraScanner() {
+    document.getElementById('camera-scanner-modal').style.display = 'none';
+    if (html5QrCode && html5QrCode.isScanning) {
+        html5QrCode.stop().catch(err => console.log(err));
+    }
+}
 </script>
+
+<!-- 📷 نافذة الكاميرا (يجب أن تكون هنا، خارج السكريبت) -->
+<div id="camera-scanner-modal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.95); z-index: 99999; flex-direction: column; align-items: center; justify-content: center; padding: 20px; box-sizing: border-box;">
+    <div style="width: 100%; max-width: 500px; background: #fff; padding: 20px; border-radius: 16px; position: relative;">
+        <button onclick="closeCameraScanner()" style="position: absolute; top: 10px; left: 10px; background: #ef4444; color: white; border: none; padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 900; z-index: 10;">✖ إغلاق</button>
+        <h3 style="color: #333; text-align: center; margin: 0 0 15px 0; font-size: 16px;">📷 وجّه الكاميرا نحو الباركود</h3>
+        <div id="qr-reader" style="width: 100%; border-radius: 12px; overflow: hidden; background: #000;"></div>
+    </div>
+</div>
+
 </body>
 </html>
