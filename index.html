@@ -530,57 +530,117 @@ function setQuickFilter(filter, btn) {
 }
 function filterSalesByDate() { document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active')); loadSales('custom'); }
 async function loadSales(filterType = 'all') {
-    const searchTerm = document.getElementById('search-product-input').value.toLowerCase().trim();
-    const tbody = document.getElementById('sales-table');
+    const searchTerm = document.getElementById('search-product-input') ? document.getElementById('search-product-input').value : '';
+    const tbody = document.getElementById('sales-table'); 
+    
+    if(!tbody) return;
     tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;">جاري التحميل...</td></tr>';
-    let query = supabaseClient.from('transactions').select('*, inventory(product_name)').eq('type', 'بيع').order('created_at', { ascending: false });
-    const now = new Date(); const selectedMonth = document.getElementById('month-filter').value; const selectedYear = document.getElementById('year-filter').value;
-    if (filterType === 'today') query = query.gte('created_at', new Date(now.setHours(0,0,0,0)).toISOString());
-    else if (filterType === 'week') { const start = new Date(now.setDate(now.getDate() - now.getDay())); start.setHours(0,0,0,0); query = query.gte('created_at', start.toISOString()); }
+
+    // 1. جلب البيانات من Supabase
+    let query = supabaseClient.from('transactions').select('*, inventory(*)');
+    const now = new Date();
+    
+    // 2. الفلاتر الزمنية
+    if (filterType === 'today') query = query.gte('created_at', new Date().toISOString().split('T')[0]);
+    else if (filterType === 'week') { 
+        const start = new Date(); 
+        start.setDate(start.getDate() - start.getDay()); 
+        query = query.gte('created_at', start.toISOString()); 
+    }
     else if (filterType === 'month') query = query.gte('created_at', new Date(now.getFullYear(), now.getMonth(), 1).toISOString());
     else if (filterType === 'custom') {
+        const selectedYear = document.getElementById('year-filter') ? document.getElementById('year-filter').value : 'all';
+        const selectedMonth = document.getElementById('month-filter') ? document.getElementById('month-filter').value : 'all';
         if (selectedYear !== 'all') {
-            if (selectedMonth !== 'all') query = query.gte('created_at', new Date(selectedYear, selectedMonth - 1, 1).toISOString()).lte('created_at', new Date(selectedYear, selectedMonth, 0, 23, 59, 59).toISOString());
-            else query = query.gte('created_at', new Date(selectedYear, 0, 1).toISOString()).lte('created_at', new Date(selectedYear, 11, 31, 23, 59, 59).toISOString());
-        } else if (selectedMonth !== 'all') query = query.gte('created_at', new Date(now.getFullYear(), selectedMonth - 1, 1).toISOString()).lte('created_at', new Date(now.getFullYear(), selectedMonth, 0, 23, 59, 59).toISOString());
+            if (selectedMonth !== 'all') {
+                const startDate = new Date(selectedYear, selectedMonth - 1, 1);
+                const endDate = new Date(selectedYear, selectedMonth, 0);
+                query = query.gte('created_at', startDate.toISOString()).lte('created_at', endDate.toISOString());
+            } else {
+                const startDate = new Date(selectedYear, 0, 1);
+                const endDate = new Date(selectedYear, 11, 31);
+                query = query.gte('created_at', startDate.toISOString()).lte('created_at', endDate.toISOString());
+            }
+        }
     }
+
     const { data, error } = await query;
-    if (error) return tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;">لا توجد مبيعات</td></tr>';
-    let filtered = data;
-    if (searchTerm !== '') {
-filtered = data.filter(t => {
-    const matchProduct = t.inventory && t.inventory.product_name && t.inventory.product_name.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchInvoice = t.invoice_name && t.invoice_name.toLowerCase().includes(searchTerm.toLowerCase());
-    return matchProduct || matchInvoice;
-});
-        const searchProfit = filtered.reduce((sum, t) => sum + ((t.status === 'livre' || !t.status || t.status === 'suivi') ? Number(t.profit) : 0), 0);
-        document.getElementById('search-summary').style.display = 'flex';
-        document.getElementById('search-count').textContent = filtered.length;
-        document.getElementById('search-profit').textContent = searchProfit.toLocaleString();
-    } else document.getElementById('search-summary').style.display = 'none';
-    currentSalesData = filtered;
-    if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;">لا توجد مبيعات مطابقة</td></tr>';
-        document.getElementById('total-sales-count').textContent = '0'; document.getElementById('total-sales-revenue').textContent = '0'; document.getElementById('total-sales-profit').textContent = '0'; return;
+    if (error) {
+        tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; color:red;">❌ حدث خطأ في جلب البيانات</td></tr>';
+        return;
     }
-    let totalCount = filtered.length, totalRevenue = 0, totalProfit = 0;
+
+    let filtered = data || [];
+
+    // 3. الفلترة بالبحث (المنتج أو رقم الفاتورة)
+    if (searchTerm !== '') {
+        filtered = data.filter(t => {
+            const matchProduct = t.inventory && t.inventory.product_name && t.inventory.product_name.toLowerCase().includes(searchTerm.toLowerCase());
+            const matchInvoice = t.invoice_name && t.invoice_name.toLowerCase().includes(searchTerm.toLowerCase());
+            return matchProduct || matchInvoice;
+        });
+    }
+
+    // 4. حساب الإحصائيات (الأرباح والمبيعات)
+    let totalCount = filtered.length;
+    let totalRevenue = 0;
+    let totalProfit = 0;
+    
     filtered.forEach(t => {
-        totalRevenue += Number(t.total);
-        if (t.status === 'livre' || !t.status || t.status === 'suivi') totalProfit += Number(t.profit);
+        totalRevenue += Number(t.total || 0);
+        if (t.status === 'livre' || !t.status || t.status === 'suivi') {
+            totalProfit += Number(t.profit || 0);
+        }
     });
-    document.getElementById('total-sales-count').textContent = totalCount;
-    document.getElementById('total-sales-revenue').textContent = totalRevenue.toLocaleString();
-    document.getElementById('total-sales-profit').textContent = totalProfit.toLocaleString();
+
+    if(document.getElementById('total-sales-count')) document.getElementById('total-sales-count').textContent = totalCount;
+    if(document.getElementById('total-sales-revenue')) document.getElementById('total-sales-revenue').textContent = totalRevenue.toLocaleString();
+    if(document.getElementById('total-sales-profit')) document.getElementById('total-sales-profit').textContent = totalProfit.toLocaleString();
+
+    // 5. رسم الجدول
+    if (filtered.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;">لا توجد مبيعات مطابقة للبحث</td></tr>';
+        return;
+    }
+
     tbody.innerHTML = filtered.map(t => {
-        const date = new Intl.DateTimeFormat('ar-MA', { timeZone: 'Africa/Casablanca', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(t.created_at));
+        // تنسيق التاريخ
+        const dateObj = new Date(t.created_at);
+        const date = isNaN(dateObj) ? '—' : new Intl.DateTimeFormat('ar-MA', { timeZone: 'Africa/Casablanca', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(dateObj);
+        
+        let empDisplay = t.employee_name || 'المدير';
+        
+        const isLivre = t.status === 'livre' || !t.status;
+        const isSuivi = t.status === 'suivi';
+        
+        // لون الربح
+        const profitDisplay = (isLivre || isSuivi) ? `<span style="color: #10b981;">+${t.profit || 0} د.م</span>` : `<span style="color: #ef4444; text-decoration: line-through;">${t.profit || 0} د.م</span>`;
 
-       let empDisplay = 'المدير';
-
-       const isLivre = t.status === 'livre' || !t.status, isAnnule = t.status === 'annule', isRetour = t.status === 'retour', isSuivi = t.status === 'suivi';
-        const profitDisplay = (isLivre || isSuivi) ? `<span style="color: #10b981;">+${t.profit} د.م</span>` : `<span style="color: #ef4444; text-decoration: line-through;">${t.profit} د.م</span>`;
-        return `<tr><td>${date}</td><td><strong>${t.invoice_name || '-'}</strong></td><td><strong>${t.inventory ? t.inventory.product_name : 'محذوف'}</strong></td><td>${empDisplay}</td><td>${t.quantity}</td><td>${t.total} د.م</td><td>${profitDisplay}</td><td><table class="status-table"><thead><tr><th class="col-livre">Livre</th><th class="col-annule">Annulé</th><th class="col-retour">Retour</th><th class="col-suivi">Suivi</th></tr></thead><tbody><tr><td><input type="radio" name="status_${t.id}" ${isLivre ? 'checked' : ''} onchange="updateTransactionStatus(${t.id}, 'livre')"></td><td><input type="radio" name="status_${t.id}" ${isAnnule ? 'checked' : ''} onchange="updateTransactionStatus(${t.id}, 'annule')"></td><td><input type="radio" name="status_${t.id}" ${isRetour ? 'checked' : ''} onchange="updateTransactionStatus(${t.id}, 'retour')"></td><td><input type="radio" name="status_${t.id}" ${isSuivi ? 'checked' : ''} onchange="updateTransactionStatus(${t.id}, 'suivi')"></td></tr></tbody></table></td><td>${t.product_id ? `<button class="action-btn edit-btn" onclick="editProductFromSale(${t.product_id})">✏️</button>` : ''}<button class="action-btn delete-btn" onclick="deleteTransaction(${t.id})">🗑️</button></td></tr>`;
+        // القائمة المنسدلة للحالة
+        return `<tr>
+            <td>${date}</td>
+            <td><strong>${t.invoice_name || '—'}</strong></td>
+            <td>${t.inventory ? t.inventory.product_name : '—'}</td>
+            <td>${empDisplay}</td>
+            <td>${t.quantity || 1}</td>
+            <td>${Number(t.total || 0).toLocaleString()} د.م</td>
+            <td>${profitDisplay}</td>
+            <td>
+                <select onchange="updateTransactionStatus('${t.id}', this.value)" style="padding: 6px 10px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; font-weight: bold; cursor: pointer; color: #333;">
+                    <option value="suivi" ${t.status === 'suivi' || !t.status ? 'selected' : ''}>🟡 Suivi</option>
+                    <option value="livre" ${t.status === 'livre' ? 'selected' : ''}>🟢 Livre</option>
+                    <option value="confirme" ${t.status === 'confirme' ? 'selected' : ''}>🔵 Confirme</option>
+                    <option value="retour" ${t.status === 'retour' ? 'selected' : ''}>🟠 Retour</option>
+                    <option value="annule" ${t.status === 'annule' ? 'selected' : ''}>🔴 Annule</option>
+                </select>
+            </td>
+            <td>
+                <button onclick="editProductFromSale('${t.id}')" style="background:#f59e0b; color:white; border:none; padding:5px 8px; border-radius:4px; cursor:pointer;">تعديل</button>
+                <button onclick="deleteTransaction('${t.id}')" style="background:#ef4444; color:white; border:none; padding:5px 8px; border-radius:4px; cursor:pointer;">حذف</button>
+            </td>
+        </tr>`;
     }).join('');
-}
+    }
 function editProductFromSale(productId) { if (!productId) return alert('المنتج غير موجود.'); if (inventoryItems.find(i => i.id === productId)) editProduct(productId); else alert('المنتج لم يعد موجوداً.'); }
 async function deleteTransaction(id) {
     if (!confirm('⚠️ حذف العملية وإرجاع الكمية للمخزون؟')) return;
